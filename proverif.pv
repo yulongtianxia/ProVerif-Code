@@ -1,6 +1,6 @@
 (********************************************************************************)
-(* Step 5: Full Protocol - Final Patched and Corrected Version (Fixed Types)    *)
-(* 步骤五：完整协议 - 最终补丁与修正版 (修复了类型错误)                            *)
+(* Step 5: Full Protocol - Verified Syntax, Fast Termination & Complete Queries *)
+(* 步骤五：完整协议 - 语法检查修正、防状态爆炸、补全事件与查询                   *)
 (********************************************************************************)
 
 (***************************************************)
@@ -18,10 +18,10 @@ free PublicBChannel: channel.
 free common: channel.
 
 (* ----- Types (类型) ----- *)
-type message [xor].
+type message.
 type bio.
-type pair.
-type key.
+type pair2.
+type pair3.
 type skey.
 const G: message.
 
@@ -34,43 +34,61 @@ free IDb: message [private].
 free PWb: message [private].
 free BIOb: bio [private].
 
-(* ----- Functions (函数) ----- *)
+(* ----- Functions, Destructors & Equations (函数、解构规则与方程) ----- *)
 fun Hash(message): message.
 fun twoconnection(message, message): message.
 fun threeconnection(message, message, message): message.
 fun fourconnection(message, message, message, message): message.
+fun fiveconnection(message, message, message, message, message): message.
+
+(* XOR：使用构造子 + 双向解构子，避免 equation 导致 Horn 子句分支爆炸 *)
 fun xor(message, message): message.
-fun Generate_Biometric_Keys(bio): pair.
-fun Reproduce_Biometric_Key(bio, message): message.
+reduc forall x: message, y: message; unxor(xor(x, y), y) = x.
+reduc forall x: message, y: message; unxor_left(xor(x, y), x) = y.
 
-fun make_pair(message, message): pair.
-fun make_three_pair(message,message,message):pair.
-fun first(pair): message.
-fun second(pair): message.
-fun third(pair):message.
+(* 生物特征密钥生成与复现 *)
+fun bio_sigma(bio): message.
+fun bio_theta(bio): message.
 
-(* 这里的定义要求第二个参数必须是 skey *)
-fun enc_pair(pair, skey): message.
-reduc forall p: pair, k: skey; dec_pair(enc_pair(p, k), k) = p.
+(* 二元组与三元组（拆分类型，彻底避免 otherwise） *)
+fun make_pair(message, message): pair2 [data].
+fun make_three_pair(message, message, message): pair3 [data].
 
-(* Diffie-Hellman exponentiation *)
+reduc forall b: bio; Generate_Biometric_Keys(b) = make_pair(bio_sigma(b), bio_theta(b)).
+reduc forall b: bio; Reproduce_Biometric_Key(b, bio_theta(b)) = bio_sigma(b).
+
+reduc forall x: message, y: message; first2(make_pair(x, y)) = x.
+reduc forall x: message, y: message; second2(make_pair(x, y)) = y.
+
+reduc forall x: message, y: message, z: message; first3(make_three_pair(x, y, z)) = x.
+reduc forall x: message, y: message, z: message; second3(make_three_pair(x, y, z)) = y.
+reduc forall x: message, y: message, z: message; third3(make_three_pair(x, y, z)) = z.
+
+(* 二元组 / 三元组对称加密 *)
+fun enc_pair2(pair2, skey): message.
+reduc forall p: pair2, k: skey; dec_pair2(enc_pair2(p, k), k) = p.
+
+fun enc_pair3(pair3, skey): message.
+reduc forall p: pair3, k: skey; dec_pair3(enc_pair3(p, k), k) = p.
+
+(* Diffie-Hellman 指数运算与交换方程 *)
 fun exp(message, skey): message.
+equation forall x: skey, y: skey; exp(exp(G, x), y) = exp(exp(G, y), x).
 
-(* Symmetric Encryption *)
+(* 普通消息对称加密 *)
 fun enc(message, skey): message.
 reduc forall m: message, k: skey; dec(enc(m, k), k) = m.
 
-(* Type Conversions *)
+(* 类型转换 *)
 fun key_to_message(skey): message.
 fun message_to_key(message): skey.
 
 (* ----- Events for Authentication (认证事件) ----- *)
 event userA_starts_auth(message, message).
-event userA_starts_auth_again(message).
 event userA_completes_auth(message, message, message).
 event serverB_completes_auth(message, message, message).
-event serverA_auth_userA(message).
-event userA_auth_serverA(message).
+event serverA_auth_userA(message, message).
+event userA_auth_serverA(message, message).
 
 (* ----- Tables for Database (数据库表) ----- *)
 table domainA(message, message).
@@ -90,309 +108,284 @@ query attacker(IDb).
 query attacker(PWb).
 
 (* ---------- 认证与一致性查询 (Authentication and Agreement Queries) ---------- *)
-query idA_rep: message, idB_rep: message, key: message;
-    event(serverB_completes_auth(idA_rep, idB_rep, key)) ==> event(userA_starts_auth(idA_rep, idB_rep)).
+query idA_rep: message, idB_rep: message, k: message;
+    event(serverB_completes_auth(idA_rep, idB_rep, k)) ==> event(userA_starts_auth(idA_rep, idB_rep)).
 
-query idA_rep: message, idB_rep: message, key: message;
-    event(serverB_completes_auth(idA_rep, idB_rep, key)) ==> event(userA_completes_auth(idA_rep, idB_rep, key)).
+query idA_rep: message, idB_rep: message, k: message;
+    event(userA_completes_auth(idA_rep, idB_rep, k)) ==> event(serverB_completes_auth(idA_rep, idB_rep, k)).
 
-query idA_rep: message, idB_rep: message, key: message;
-    inj-event(serverB_completes_auth(idA_rep, idB_rep, key)) ==> inj-event(userA_starts_auth(idA_rep, idB_rep)).
+query idA_rep: message, idB_rep: message, k: message;
+    inj-event(serverB_completes_auth(idA_rep, idB_rep, k)) ==> inj-event(userA_starts_auth(idA_rep, idB_rep)).
 
 query idA_rep: message, idB_rep: message;
-    event(serverA_auth_userA(idA_rep)) ==> event(userA_starts_auth(idA_rep, idB_rep)).
+    event(serverA_auth_userA(idA_rep, idB_rep)) ==> event(userA_starts_auth(idA_rep, idB_rep)).
 
-query idA_rep: message;
-    inj-event(userA_auth_serverA(idA_rep)) ==> inj-event(serverA_auth_userA(idA_rep)).
+query idA_rep: message, idB_rep: message;
+    inj-event(userA_auth_serverA(idA_rep, idB_rep)) ==> inj-event(serverA_auth_userA(idA_rep, idB_rep)).
+
+(* ---------- 可达性自检（需要验证协议是否真正跑通时，取消下方 3 行注释，结果应全为 false） ---------- *)
+(*
+query idA_rep: message, idB_rep: message, k: message; event(serverB_completes_auth(idA_rep, idB_rep, k)).
+query idA_rep: message, idB_rep: message, k: message; event(userA_completes_auth(idA_rep, idB_rep, k)).
+query idA_rep: message, idB_rep: message; event(userA_auth_serverA(idA_rep, idB_rep)).
+*)
 
 (***************************************************)
 (* 3. Process Definitions (进程定义)               *)
 (***************************************************)
 
 (*=============== TA A ===============*)
-let process_TAa() =
+let process_TAa =
     new sk_TAa: skey; new Ka: message; new TAa: message;
-    (
-        out(TAchannel, (exp(G,sk_TAa), TAa));
-        in(TAchannel, (pk_TAb: message, TAb: message));
-        in(userzhuceA, (RIDa_r: message, RPWa_r: message, EIDa_r: message, Ha_r: message));
-        
-        let temp = Hash(twoconnection(RIDa_r, RPWa_r)) in
-        let numa = xor(Ha_r, temp) in (* 恢复 numa *)
-        
-        let HTAa = Hash(TAa) in
-        let HKa = Hash(Ka) in
-        let Aa = xor(HKa, temp) in
-        let Ba = xor(HTAa, temp) in
-        let Ua = xor(EIDa_r, temp) in
-        
-        insert BloomFilterA(Hash(Ua));
-        
-        (
-            out(userzhuceA, (Aa, Ba));
-            in(serverzhuceA, ESa: message);
-            
-            let Hska = xor(Hash(Ua), Hash(ESa)) in
-            let PIDab = Hash(twoconnection(Hash(Ua), TAb)) in
-            
-            let dh_key_ab = message_to_key(exp(pk_TAb, sk_TAa)) in
-            let ehnuma = enc(xor(Hash(numa), TAb), dh_key_ab) in
-            
-            (
-                insert domainA(PIDab, ehnuma);
-                out(serverzhuceA, (Hska, Ka, TAa, numa, sk_TAa, pk_TAb))
-            )
-        )
-    ).
+    out(TAchannel, (exp(G, sk_TAa), TAa));
+    in(TAchannel, (pk_TAb: message, TAb: message));
+    in(userzhuceA, (RIDa_r: message, RPWa_r: message, EIDa_r: message, Ha_r: message));
+
+    let temp = Hash(twoconnection(RIDa_r, RPWa_r)) in
+    let numa = unxor(Ha_r, temp) in
+
+    let HTAa = Hash(TAa) in
+    let HKa = Hash(Ka) in
+    let Aa = xor(HKa, temp) in
+    let Ba = xor(HTAa, temp) in
+    let Ua = unxor(EIDa_r, temp) in
+
+    insert BloomFilterA(Hash(Ua));
+    out(userzhuceA, (Aa, Ba));
+    in(serverzhuceA, ESa: message);
+
+    let Hska = xor(Hash(Ua), Hash(ESa)) in
+    let PIDab = Hash(twoconnection(Hash(Ua), TAb)) in
+
+    let dh_key_ab = message_to_key(exp(pk_TAb, sk_TAa)) in
+    let ehnuma = enc(xor(Hash(numa), TAb), dh_key_ab) in
+
+    insert domainA(PIDab, ehnuma);
+    out(serverzhuceA, (Hska, Ka, TAa, numa, sk_TAa, pk_TAb)).
 
 (*=============== TA B ===============*)
-let process_TAb() =
+let process_TAb =
     new sk_TAb: skey; new Kb: message; new TAb: message;
-    (
-        in(TAchannel, (pk_TAa: message, TAa: message));
-        out(TAchannel, (exp(G, sk_TAb), TAb));
-        
-        in(userzhuceB, (RIDb_r: message, RPWb_r: message, EIDb_r: message, Hb_r: message));
-        
-        let temp = Hash(twoconnection(RIDb_r, RPWb_r)) in
-        let numb = xor(Hb_r, temp) in (* 恢复 numb *)
-        
-        let HKb = Hash(Kb) in
-        let HTAb = Hash(TAb) in
-        let Ab = xor(HKb, temp) in
-        let Bb = xor(HTAb, temp) in
-        let Ub = xor(EIDb_r, temp) in
-        
-        (
-            out(userzhuceB, (Ab, Bb));
-            in(serverzhuceB, ESb: message);
-            
-            let Hskb = xor(Hash(Ub), Hash(ESb)) in
-            let PIDba = Hash(twoconnection(Hash(Ub), TAa)) in
-            
-            let dh_key_ba = message_to_key(exp(pk_TAa, sk_TAb)) in
-            let ehnumb = enc(xor(Hash(numb), TAa), dh_key_ba) in
-            (
-                insert domainB(PIDba, ehnumb);
-                out(serverzhuceB, (Hskb, Kb, TAb, numb, sk_TAb, pk_TAa))
-            )
-        )
-    ).
+    in(TAchannel, (pk_TAa: message, TAa: message));
+    out(TAchannel, (exp(G, sk_TAb), TAb));
+    in(userzhuceB, (RIDb_r: message, RPWb_r: message, EIDb_r: message, Hb_r: message));
+
+    let temp = Hash(twoconnection(RIDb_r, RPWb_r)) in
+    let numb = unxor(Hb_r, temp) in
+
+    let HKb = Hash(Kb) in
+    let HTAb = Hash(TAb) in
+    let Ab = xor(HKb, temp) in
+    let Bb = xor(HTAb, temp) in
+    let Ub = unxor(EIDb_r, temp) in
+
+    out(userzhuceB, (Ab, Bb));
+    in(serverzhuceB, ESb: message);
+
+    let Hskb = xor(Hash(Ub), Hash(ESb)) in
+    let PIDba = Hash(twoconnection(Hash(Ub), TAa)) in
+
+    let dh_key_ba = message_to_key(exp(pk_TAa, sk_TAb)) in
+    let ehnumb = enc(xor(Hash(numb), TAa), dh_key_ba) in
+
+    insert domainB(PIDba, ehnumb);
+    out(serverzhuceB, (Hskb, Kb, TAb, numb, sk_TAb, pk_TAa)).
 
 (*=============== USER A ===============*)
-let process_usera(IDa: message, PWa: message, BIOa: bio, Ub: message) =
+let process_usera(idA: message, pwA: message, bioA: bio, ub: message) =
     new numa: message; new ra: message; new Ua: message;
-    let RIDa = Hash(twoconnection(IDa, ra)) in
-    let RPWa = Hash(threeconnection(IDa, PWa, ra)) in
+    let RIDa = Hash(twoconnection(idA, ra)) in
+    let RPWa = Hash(threeconnection(idA, pwA, ra)) in
     let tempRidaRpwa = Hash(twoconnection(RIDa, RPWa)) in
     let EIDa = xor(Ua, tempRidaRpwa) in
     let Ha = xor(numa, tempRidaRpwa) in
-    
-    (
-        out(userzhuceA, (RIDa, RPWa, EIDa, Ha));
-        in(userzhuceA, (Aa_r: message, Ba_r: message));
-        
-        let bio_paira = Generate_Biometric_Keys(BIOa) in
-        let sigmaa = first(bio_paira) in
-        let thetaa = second(bio_paira) in
-        let HKa = xor(Aa_r, tempRidaRpwa) in
-        let HTAa = xor(Ba_r, tempRidaRpwa) in
-        let IdPwSigma = Hash(threeconnection(IDa, PWa, sigmaa)) in
-        let Da = xor(ra, IdPwSigma) in
-        let Ea = xor(HKa, IdPwSigma) in
-        let Fa = xor(HTAa, IdPwSigma) in
-        let autha = Hash(xor(xor(xor(HKa, HTAa), ra), IdPwSigma)) in
-        
-        let sigmaa_new = Reproduce_Biometric_Key(BIOa, thetaa) in
-        let IdPwSigma_new = Hash(threeconnection(IDa, PWa, sigmaa_new)) in
-        let ra_new = xor(Da, IdPwSigma_new) in
-        let HTAa_new = xor(Fa, IdPwSigma_new) in
-        let HKa_new = xor(Ea, IdPwSigma_new) in
-        let autha_new = Hash(xor(xor(xor(HKa_new,HTAa_new), ra_new),IdPwSigma_new)) in
-        
-        if autha = autha_new then
-            new n1: message; new T1: message;
-            let temp_h_auth = Hash(fourconnection(IDa, PWa, sigmaa_new, ra)) in
-            let ID_A_rep = temp_h_auth in
-            let ID_B_rep = Hash(Ub) in
-            
-            let UAM1 = xor(n1, Hash(threeconnection(HKa, HTAa, T1))) in
-            let UAM2 = Hash(fourconnection(HKa_new, HTAa_new, n1, T1)) in
-            let UAM3 = xor(temp_h_auth, Hash(threeconnection(HKa_new, T1, n1))) in
-            let UAM4 = xor(Hash(Ub), Hash(twoconnection(HKa, T1))) in
-            (
-                event userA_starts_auth(ID_A_rep, ID_B_rep);
-                out(PublicAChannel, (Ua, UAM1, UAM2, UAM3, UAM4, T1));
-                
-                in(PublicAChannel, (EAMM1: message, T5: message));
-                
-                
-                let temp4 = dec_pair(EAMM1, message_to_key(HKa_new)) in
-                
-                let step1 = first(temp4) in 
-                let step2 = second(temp4) in 
-                let step3 = third(temp4) in 
-                
-                let Uaregester = Hash(fourconnection(IDa, PWa, sigmaa, ra_new)) in
-                let SK_calculated = Hash(threeconnection(step1, step2, Uaregester)) in 
-                
-                event userA_completes_auth(ID_A_rep, ID_B_rep, SK_calculated)
-            )
-    ).
+
+    out(userzhuceA, (RIDa, RPWa, EIDa, Ha));
+    in(userzhuceA, (Aa_r: message, Ba_r: message));
+
+    let bio_paira = Generate_Biometric_Keys(bioA) in
+    let sigmaa = first2(bio_paira) in
+    let thetaa = second2(bio_paira) in
+    let HKa = unxor(Aa_r, tempRidaRpwa) in
+    let HTAa = unxor(Ba_r, tempRidaRpwa) in
+    let IdPwSigma = Hash(threeconnection(idA, pwA, sigmaa)) in
+    let Da = xor(ra, IdPwSigma) in
+    let Ea = xor(HKa, IdPwSigma) in
+    let Fa = xor(HTAa, IdPwSigma) in
+    let autha = Hash(xor(xor(xor(HKa, HTAa), ra), IdPwSigma)) in
+
+    let sigmaa_new = Reproduce_Biometric_Key(bioA, thetaa) in
+    let IdPwSigma_new = Hash(threeconnection(idA, pwA, sigmaa_new)) in
+    let ra_new = unxor(Da, IdPwSigma_new) in
+    let HTAa_new = unxor(Fa, IdPwSigma_new) in
+    let HKa_new = unxor(Ea, IdPwSigma_new) in
+    let autha_new = Hash(xor(xor(xor(HKa_new, HTAa_new), ra_new), IdPwSigma_new)) in
+
+    if autha = autha_new then
+        new n1: message; new T1: message;
+        let temp_h_auth = Hash(fourconnection(idA, pwA, sigmaa_new, ra_new)) in
+        let ID_A_rep = temp_h_auth in
+        let ID_B_rep = Hash(ub) in
+
+        let UAM1 = xor(n1, Hash(threeconnection(HKa_new, HTAa_new, T1))) in
+        let UAM3 = xor(temp_h_auth, Hash(threeconnection(HKa_new, T1, n1))) in
+        let UAM4 = xor(Hash(ub), Hash(twoconnection(HKa_new, T1))) in
+        let UAM2 = Hash(fourconnection(HKa_new, HTAa_new, twoconnection(n1, T1), twoconnection(UAM3, UAM4))) in
+
+        event userA_starts_auth(ID_A_rep, ID_B_rep);
+        out(PublicAChannel, (Ua, UAM1, UAM2, UAM3, UAM4, T1));
+
+        in(PublicAChannel, (EAMM1: message, T5: message));
+
+        let temp4 = dec_pair3(EAMM1, message_to_key(HKa_new)) in
+        let ssk_r = first3(temp4) in
+        let Ubreigester_r = second3(temp4) in
+        let Hskb_r = third3(temp4) in
+
+        let SK_calculated = Hash(threeconnection(ssk_r, Hskb_r, Ubreigester_r)) in
+
+        event userA_auth_serverA(ID_A_rep, ID_B_rep);
+        event userA_completes_auth(ID_A_rep, ID_B_rep, ssk_r);
+        out(PublicAChannel, enc(SK, message_to_key(SK_calculated))).
 
 (*=============== USER B ===============*)
-let process_userb(IDb: message, PWb: message, BIOb: bio) =
-    new numb: message; new rb: message; new Ub: message;
-    let RIDb = Hash(twoconnection(IDb, rb)) in
-    let RPWb = Hash(threeconnection(IDb, PWb, rb)) in
+let process_userb(idB: message, pwB: message, bioB: bio, ub: message) =
+    new numb: message; new rb: message;
+    let RIDb = Hash(twoconnection(idB, rb)) in
+    let RPWb = Hash(threeconnection(idB, pwB, rb)) in
     let RidbRpwb = Hash(twoconnection(RIDb, RPWb)) in
-    let EIDb = xor(Ub, RidbRpwb) in
+    let EIDb = xor(ub, RidbRpwb) in
     let Hb = xor(numb, RidbRpwb) in
-    (
-        out(userzhuceB, (RIDb, RPWb, EIDb, Hb));
-        in(userzhuceB, (Ab_r: message, Bb_r: message));
-        
-        let bio_pairb = Generate_Biometric_Keys(BIOb) in
-        let sigmab = first(bio_pairb) in
-        let thetab = second(bio_pairb) in
-        let HKb = xor(Ab_r, RidbRpwb) in
-        let HTAb = xor(Bb_r, RidbRpwb) in
-        let IdbPwbSigmab = Hash(threeconnection(IDb, PWb, sigmab)) in
-        let Db = xor(rb, IdbPwbSigmab) in
-        let Eb = xor(HKb, IdbPwbSigmab) in
-        let Fb = xor(HTAb, IdbPwbSigmab) in
-        let authb = Hash(xor(xor(xor(HKb, HTAb), rb), IdbPwbSigmab)) in
-        
-        in(PublicBChannel, (EBM1: message, EBM2: message, EBM3: message, EBM4: message, T3: message));
-        
-        let sigmab_new = Reproduce_Biometric_Key(BIOb, thetab) in
-        let IdbPwbSigmab_new = Hash(threeconnection(IDb, PWb, sigmab_new)) in
-        let rb_new = xor(Db, IdbPwbSigmab_new) in
-        let HKb_new = xor(Eb, IdbPwbSigmab_new) in
-        let HTAb_new = xor(Fb, IdbPwbSigmab_new) in
-        let authb_new = Hash(xor(xor(xor(HKb_new, HTAb_new), rb_new), IdbPwbSigmab_new)) in
-        
-        if authb = authb_new then
-            let n3_new = xor(EBM3, Hash(twoconnection(HKb_new, T3))) in
-            let temp_verify = Hash(fourconnection(HKb_new, HTAb_new, n3_new, T3)) in
-            
-            if temp_verify = EBM4 then
-                let Hskb_new = xor(EBM2, Hash(threeconnection(HKb_new, HTAb_new, n3_new))) in
-                let Ubreigester = Hash(fourconnection(IDb, PWb, sigmab_new, rb)) in
-                let SK_userb = Hash(threeconnection(EBM1, Hskb_new, Ubreigester)) in
-                
-                new T4: message;
-                let hnumb_local = Hash(numb) in
-                let UBM1 = enc_pair(make_three_pair(Ubreigester, SK_userb, Hskb_new), message_to_key(hnumb_local)) in
-                let UBM2 = Hash(threeconnection(Ubreigester, Hskb_new, T4)) in
-                
-                out(common, (UBM1, UBM2, T4))
-    ).
+
+    out(userzhuceB, (RIDb, RPWb, EIDb, Hb));
+    in(userzhuceB, (Ab_r: message, Bb_r: message));
+
+    let bio_pairb = Generate_Biometric_Keys(bioB) in
+    let sigmab = first2(bio_pairb) in
+    let thetab = second2(bio_pairb) in
+    let HKb = unxor(Ab_r, RidbRpwb) in
+    let HTAb = unxor(Bb_r, RidbRpwb) in
+    let IdbPwbSigmab = Hash(threeconnection(idB, pwB, sigmab)) in
+    let Db = xor(rb, IdbPwbSigmab) in
+    let Eb = xor(HKb, IdbPwbSigmab) in
+    let Fb = xor(HTAb, IdbPwbSigmab) in
+    let authb = Hash(xor(xor(xor(HKb, HTAb), rb), IdbPwbSigmab)) in
+
+    in(PublicBChannel, (EBM1: message, EBM2: message, EBM3: message, EBM4: message, T3: message));
+
+    let sigmab_new = Reproduce_Biometric_Key(bioB, thetab) in
+    let IdbPwbSigmab_new = Hash(threeconnection(idB, pwB, sigmab_new)) in
+    let rb_new = unxor(Db, IdbPwbSigmab_new) in
+    let HKb_new = unxor(Eb, IdbPwbSigmab_new) in
+    let HTAb_new = unxor(Fb, IdbPwbSigmab_new) in
+    let authb_new = Hash(xor(xor(xor(HKb_new, HTAb_new), rb_new), IdbPwbSigmab_new)) in
+
+    if authb = authb_new then
+        let n3_new = unxor(EBM3, Hash(twoconnection(HKb_new, T3))) in
+        let temp_verify = Hash(fiveconnection(HKb_new, HTAb_new, n3_new, T3, EBM1)) in
+
+        if temp_verify = EBM4 then
+            let Hskb_new = unxor(EBM2, Hash(threeconnection(HKb_new, HTAb_new, n3_new))) in
+            let Ubreigester = Hash(fourconnection(idB, pwB, sigmab_new, rb_new)) in
+            let SK_userb = Hash(threeconnection(EBM1, Hskb_new, Ubreigester)) in
+
+            new T4: message;
+            let hnumb_local = Hash(numb) in
+            let UBM1 = enc_pair3(make_three_pair(Ubreigester, EBM1, Hskb_new), message_to_key(hnumb_local)) in
+            let UBM2 = Hash(threeconnection(Ubreigester, Hskb_new, T4)) in
+
+            out(common, (UBM1, UBM2, T4));
+            out(PublicBChannel, enc(SK, message_to_key(SK_userb))).
 
 (*=============== SERVER A ===============*)
-let process_esa() =
+let process_esa =
     new ESa: message;
-    (
-        out(serverzhuceA, ESa);
-        in(serverzhuceA, (Hska_r: message, Ka_r: message, TAa_r: message, numa_r: message, sk_TAa_r: skey, pk_TAb_r: message));
-        
-        in(PublicAChannel, (ua: message, UAM1: message, UAM2: message, UAM3: message, UAM4: message, T1: message));
-        let HKa = Hash(Ka_r) in
-        let HTAa = Hash(TAa_r) in
-        
-        get BloomFilterA(bloom_ua) in
-        if bloom_ua = Hash(ua) then 
-            let n1_new = xor(UAM1, Hash(threeconnection(HKa, HTAa, T1))) in
-            let UAM2_new = Hash(fourconnection(HKa, HTAa, T1, n1_new)) in
-            
-            if UAM2 = UAM2_new then
-                let temp = xor(UAM3, Hash(threeconnection(HKa, T1, n1_new))) in 
-                let HUb_new = xor(UAM4, Hash(twoconnection(HKa, T1))) in
-                
-                event serverA_auth_userA(temp);
-                
-                new T2: message; new n2: message;
-                let PIDba = Hash(twoconnection(HUb_new, TAa_r)) in
-                
-                get domainB(=PIDba, enc_hnumb) in
-                    let dh_key = message_to_key(exp(pk_TAb_r, sk_TAa_r)) in
-                    let decrypted_ehnumb = dec(enc_hnumb, dh_key) in
-                    let hnumb = xor(decrypted_ehnumb, TAa_r) in 
-                    
-                    let EAM1 = Hash(threeconnection(temp, Hska_r, T2)) in
-                    let EAM2 = enc_pair(make_pair(temp, Hska_r), message_to_key(hnumb)) in
-                    
-                    (
-                        out(common, (EAM1, EAM2, T2));
-                        
-                        in(common, (UBM1: message, UBM2: message, T4: message));
-                        
-                        let temp2_pair = dec_pair(UBM1, message_to_key(hnumb)) in
-                        let step1 = first(temp2_pair) in 
-                        let step2 = second(temp2_pair) in 
-                        let step3 = third(temp2_pair) in 
-                        
-                        let temp3 = Hash(threeconnection(step1, step3, T4)) in
-                        
-                        if UBM2 = temp3 then
-                            new T5: message;
-                            let ssk_final = step2 in 
-                            
-                            
-                            let EAMM1 = enc_pair(make_three_pair(ssk_final, step1, step2), message_to_key(HKa)) in
-                            
-                            out(PublicAChannel, (EAMM1, T5))
-                    )
-    ).
+    out(serverzhuceA, ESa);
+    in(serverzhuceA, (Hska_r: message, Ka_r: message, TAa_r: message, numa_r: message, sk_TAa_r: skey, pk_TAb_r: message));
+
+    in(PublicAChannel, (ua: message, UAM1: message, UAM2: message, UAM3: message, UAM4: message, T1: message));
+    let HKa = Hash(Ka_r) in
+    let HTAa = Hash(TAa_r) in
+
+    get BloomFilterA(bloom_ua: message) in
+    if bloom_ua = Hash(ua) then
+        let n1_new = unxor(UAM1, Hash(threeconnection(HKa, HTAa, T1))) in
+        let UAM2_new = Hash(fourconnection(HKa, HTAa, twoconnection(n1_new, T1), twoconnection(UAM3, UAM4))) in
+
+        if UAM2 = UAM2_new then
+            let temp = unxor(UAM3, Hash(threeconnection(HKa, T1, n1_new))) in
+            let HUb_new = unxor(UAM4, Hash(twoconnection(HKa, T1))) in
+
+            event serverA_auth_userA(temp, HUb_new);
+
+            new T2: message; new n2: message;
+            let PIDba = Hash(twoconnection(HUb_new, TAa_r)) in
+
+            get domainB(=PIDba, enc_hnumb: message) in
+            let dh_key = message_to_key(exp(pk_TAb_r, sk_TAa_r)) in
+            let decrypted_ehnumb = dec(enc_hnumb, dh_key) in
+            let hnumb = unxor(decrypted_ehnumb, TAa_r) in
+
+            let EAM1 = Hash(threeconnection(temp, Hska_r, T2)) in
+            let EAM2 = enc_pair2(make_pair(temp, Hska_r), message_to_key(hnumb)) in
+
+            out(common, (EAM1, EAM2, T2));
+            in(common, (UBM1: message, UBM2: message, T4: message));
+
+            let temp2_pair = dec_pair3(UBM1, message_to_key(hnumb)) in
+            let step1 = first3(temp2_pair) in
+            let step2 = second3(temp2_pair) in
+            let step3 = third3(temp2_pair) in
+
+            let temp3 = Hash(threeconnection(step1, step3, T4)) in
+
+            if UBM2 = temp3 then
+                new T5: message;
+                let EAMM1 = enc_pair3(make_three_pair(step2, step1, step3), message_to_key(HKa)) in
+                out(PublicAChannel, (EAMM1, T5)).
 
 (*=============== SERVER B ===============*)
-let process_esb() =
+let process_esb =
     new ESb: message;
-    (
-        out(serverzhuceB, ESb);
-        in(serverzhuceB, (Hskb_r: message, Kb_r: message, TAb_r: message, numb_r: message, sk_TAb_r: skey, pk_TAa_r: message));
-        
-        in(common, (EAM1: message, EAM2: message, T2: message));
-        
-        let HKb = Hash(Kb_r) in
-        let HTAb = Hash(TAb_r) in
-        let hnumb = Hash(numb_r) in
-        
-        let newpair = dec_pair(EAM2, message_to_key(hnumb)) in
-        let firstpart = first(newpair) in 
-        let secondpart = second(newpair) in 
-        
-        let temp = Hash(threeconnection(firstpart, secondpart, T2)) in
-        
-        if temp = EAM1 then
-            new T3: message; new n3: message;
-            
-            let ssk = exp(exp(G, message_to_key(Hskb_r)), message_to_key(secondpart)) in
-            
-            let EBM1 = ssk in 
-            let EBM2 = xor(Hskb_r, Hash(threeconnection(HKb, HTAb, n3))) in
-            let EBM3 = xor(n3, Hash(twoconnection(HKb, T3))) in
-            let EBM4 = Hash(fourconnection(HKb, HTAb, n3, T3)) in
-            
-            out(PublicBChannel, (EBM1, EBM2, EBM3, EBM4, T3))
-        else
-            0
-    ).
+    out(serverzhuceB, ESb);
+    in(serverzhuceB, (Hskb_r: message, Kb_r: message, TAb_r: message, numb_r: message, sk_TAb_r: skey, pk_TAa_r: message));
+
+    in(common, (EAM1: message, EAM2: message, T2: message));
+
+    let HKb = Hash(Kb_r) in
+    let HTAb = Hash(TAb_r) in
+    let hnumb = Hash(numb_r) in
+
+    let newpair = dec_pair2(EAM2, message_to_key(hnumb)) in
+    let firstpart = first2(newpair) in
+    let secondpart = second2(newpair) in
+
+    let temp = Hash(threeconnection(firstpart, secondpart, T2)) in
+
+    if temp = EAM1 then
+        new T3: message; new n3: message;
+
+        let HUb = unxor(Hskb_r, Hash(ESb)) in
+        let ssk = exp(exp(G, message_to_key(Hskb_r)), message_to_key(secondpart)) in
+
+        let EBM1 = ssk in
+        let EBM2 = xor(Hskb_r, Hash(threeconnection(HKb, HTAb, n3))) in
+        let EBM3 = xor(n3, Hash(twoconnection(HKb, T3))) in
+        let EBM4 = Hash(fiveconnection(HKb, HTAb, n3, T3, EBM1)) in
+
+        event serverB_completes_auth(firstpart, HUb, ssk);
+        out(PublicBChannel, (EBM1, EBM2, EBM3, EBM4, T3)).
 
 (***************************************************)
 (* 4. Main Process (主进程)                        *)
 (***************************************************)
 process
+    new Ub: message;
     (
-        !process_TAa() |
-        !process_TAb() |
-        !process_esa() |
-        !process_esb() |
-        (
-            new Ub: message;
-            process_usera(IDa, PWa, BIOa, Ub)
-        ) |
-        (
-            process_userb(IDb, PWb, BIOb)
-        )
+        process_TAa |
+        process_TAb |
+        process_esa |
+        process_esb |
+        process_usera(IDa, PWa, BIOa, Ub) |
+        process_userb(IDb, PWb, BIOb, Ub)
     )
